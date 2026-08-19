@@ -1,0 +1,1656 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<title>Tacotron</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #05080f;
+  --panel:     #0a0e1a;
+  --card:      #0f1525;
+  --border:    rgba(255,255,255,0.06);
+  --gold:      #F2A90A;
+  --gold2:     #B87D00;
+  --gold-glow: rgba(242,169,10,0.15);
+  --blue:      #2B7FFF;
+  --blue-soft: #6AABFF;
+  --text:      #E8EDF8;
+  --muted:     #6B778F;
+  --dim:       #2E364A;
+  --red:       rgba(239,68,68,0.12);
+  --red-text:  #FCA5A5;
+}
+
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; overflow: hidden; overscroll-behavior: none; }
+
+/* ── CANVAS ── */
+#cv { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+
+/* ── LAYOUT ──
+   --app-h est calculé en JS (window.visualViewport) pour coller à la hauteur
+   réellement visible sur mobile (clavier ouvert, barre d'adresse Android, etc.).
+   100dvh sert de solution de repli pour les navigateurs qui le supportent. */
+.shell {
+  position: relative; z-index: 1; display: flex; justify-content: center;
+  height: 100vh;
+  height: 100dvh;
+  height: calc(var(--app-h, 100vh));
+}
+.shell-inner { display: flex; width: 100%; max-width: 680px; height: 100%; overflow: hidden; }
+
+/* ══════════════════ SIDEBAR ══════════════════ */
+.sidebar {
+  width: 260px; flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  transition: width .25s ease, opacity .25s ease;
+  overflow: hidden;
+}
+.sidebar.collapsed {
+  width: 0; opacity: 0; border-right: none; pointer-events: none;
+}
+
+/* ── BACKDROP (tiroir mobile) ── */
+.sb-backdrop {
+  display: none;
+  position: fixed; inset: 0; z-index: 39;
+  background: rgba(0,0,0,0.55);
+  backdrop-filter: blur(2px);
+  opacity: 0; transition: opacity .25s ease;
+}
+.sb-backdrop.show { display: block; opacity: 1; }
+
+.sb-head {
+  padding: 20px 16px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.logo {
+  display: flex; align-items: center; gap: 10px;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 18px; font-weight: 700;
+}
+
+.logo-icon { width: 34px; height: 34px; flex-shrink: 0; }
+
+.logo-text {
+  background: linear-gradient(120deg, var(--gold), var(--blue-soft));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+
+.logo-sub {
+  font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--dim); font-family: 'Inter', sans-serif; margin-top: 1px;
+}
+
+.new-btn {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px 10px 6px;
+  padding: 9px 13px;
+  background: rgba(242,169,10,0.06);
+  border: 1px solid rgba(242,169,10,0.14);
+  border-radius: 10px;
+  color: var(--muted); font-size: 13px; cursor: pointer;
+  transition: all .2s; width: calc(100% - 20px);
+  font-family: 'Inter', sans-serif;
+}
+.new-btn:hover { background: rgba(242,169,10,0.12); color: var(--text); border-color: rgba(242,169,10,0.3); }
+
+.sb-label {
+  padding: 10px 16px 4px;
+  font-size: 10px; font-weight: 600; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--dim);
+}
+
+.conv-list { flex: 1; overflow-y: auto; padding: 2px 8px 8px; }
+.conv-list::-webkit-scrollbar { width: 3px; }
+.conv-list::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 3px; }
+
+.conv-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid transparent;
+  cursor: pointer; color: var(--muted); font-size: 13px;
+  transition: all .15s;
+}
+.conv-item:hover { background: rgba(255,255,255,0.03); color: var(--text); }
+.conv-item.on { background: rgba(242,169,10,0.06); border-color: rgba(242,169,10,0.16); color: var(--text); }
+.conv-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
+.conv-item.on .conv-dot { background: var(--gold); box-shadow: 0 0 5px var(--gold); }
+.conv-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-del {
+  opacity: 0; flex-shrink: 0;
+  background: none; border: none; color: var(--dim);
+  font-size: 11px; line-height: 1; cursor: pointer;
+  padding: 4px 5px; border-radius: 5px;
+  transition: all .15s;
+}
+.conv-item:hover .conv-del { opacity: 1; }
+.conv-del:hover { color: var(--red-text); background: rgba(239,68,68,0.12); }
+
+.sb-foot {
+  padding: 10px; border-top: 1px solid var(--border);
+  display: flex; gap: 6px;
+}
+.sb-foot-btn {
+  flex: 1; padding: 7px 6px;
+  background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+  border-radius: 8px; color: var(--muted); font-size: 11px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  transition: all .15s; font-family: 'Inter', sans-serif;
+}
+.sb-foot-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+
+/* ══════════════════ MAIN ══════════════════ */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ── TOPBAR ── */
+.topbar {
+  flex-shrink: 0; height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(5,8,15,0.9);
+  backdrop-filter: blur(16px);
+  display: flex; align-items: center; justify-content: space-between;
+}
+
+.model-pill {
+  display: flex; align-items: center; gap: 7px;
+  padding: 5px 12px; border-radius: 20px;
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  font-size: 13px; font-family: 'Space Grotesk', sans-serif;
+}
+.mpulse {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 6px var(--gold);
+  animation: mpulse 2.4s ease-in-out infinite;
+}
+@keyframes mpulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.7)} }
+.mname { color: var(--gold); font-weight: 600; }
+
+.top-actions { display: flex; gap: 6px; }
+.icon-btn {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+  cursor: pointer; color: var(--muted);
+  display: flex; align-items: center; justify-content: center;
+  transition: all .15s;
+}
+.icon-btn:hover { background: rgba(255,255,255,0.06); color: var(--text); }
+.icon-btn.active { color: var(--gold); border-color: rgba(242,169,10,0.3); background: rgba(242,169,10,0.06); }
+
+/* ── MESSAGES ── */
+.msgs {
+  flex: 1; overflow-y: auto;
+  padding: 0; /* no padding — handled per-section */
+  display: flex; flex-direction: column;
+  scroll-behavior: smooth;
+}
+.msgs::-webkit-scrollbar { width: 4px; }
+.msgs::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 4px; }
+
+/* ── WELCOME ── */
+.welcome {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 24px; padding: 48px 32px; text-align: center;
+  animation: fadeUp .5s ease;
+}
+
+.w-icon {
+  width: 72px; height: 72px; position: relative;
+  animation: wfloat 4s ease-in-out infinite;
+}
+.w-icon::before {
+  content:''; position:absolute; inset:-16px; border-radius:50%;
+  background: radial-gradient(circle, var(--gold-glow), transparent 65%);
+  animation: wpulse 3s ease-in-out infinite;
+}
+@keyframes wfloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+@keyframes wpulse { 0%,100%{opacity:.8;transform:scale(1)} 50%{opacity:.2;transform:scale(1.3)} }
+
+.w-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 28px; font-weight: 700; letter-spacing: -.03em;
+  background: linear-gradient(110deg, var(--text) 40%, var(--gold));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.w-sub { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 340px; }
+
+.chips {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 8px; max-width: 480px; width: 100%;
+}
+.chip {
+  background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px 14px;
+  cursor: pointer; text-align: left; transition: all .2s;
+}
+.chip:hover {
+  background: rgba(242,169,10,0.05);
+  border-color: rgba(242,169,10,0.22);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(242,169,10,0.06);
+}
+.chip-icon { font-size: 16px; margin-bottom: 5px; }
+.chip-title { font-size: 12px; font-weight: 500; color: var(--text); margin-bottom: 2px; }
+.chip-sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
+
+/* ── MESSAGE ROWS ── */
+.msg-group {
+  padding: 20px 28px 0;
+  display: flex; flex-direction: column; gap: 2px;
+  animation: fadeUp .22s ease;
+}
+.msg-group:last-child { padding-bottom: 20px; }
+
+@keyframes fadeUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
+
+.msg-group.user { align-items: flex-end; }
+.msg-group.ai   { align-items: flex-start; }
+
+.msg-sender {
+  display: flex; align-items: center; gap: 7px;
+  margin-bottom: 5px;
+  font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.msg-group.user .msg-sender { flex-direction: row-reverse; }
+
+.av {
+  width: 26px; height: 26px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; flex-shrink: 0;
+}
+.av.ai {
+  background: linear-gradient(135deg, var(--gold2), var(--gold));
+  color: #05080f;
+  font-family: 'Space Grotesk', sans-serif;
+}
+.av.user {
+  background: rgba(43,127,255,0.15);
+  border: 1px solid rgba(43,127,255,0.3);
+  color: var(--blue-soft);
+}
+
+.sender-name { color: var(--muted); }
+.msg-group.ai   .sender-name { color: var(--gold); }
+.msg-group.user .sender-name { color: var(--blue-soft); }
+
+/* ── BUBBLES ── */
+.bubble {
+  max-width: min(640px, 75vw);
+  padding: 12px 16px;
+  border-radius: 16px;
+  font-size: 14px; line-height: 1.7;
+  word-break: break-word;
+}
+
+.bubble.ai {
+  background: var(--card);
+  border: 1px solid rgba(242,169,10,0.1);
+  border-top-left-radius: 4px;
+  color: var(--text);
+}
+
+.bubble.user {
+  background: rgba(43,127,255,0.1);
+  border: 1px solid rgba(43,127,255,0.25);
+  border-top-right-radius: 4px;
+  color: var(--text);
+}
+
+/* Markdown inside bubbles */
+.bubble p { margin: 0 0 8px; }
+.bubble p:last-child { margin-bottom: 0; }
+.bubble h3 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 14px; font-weight: 600; color: var(--gold);
+  margin: 12px 0 6px;
+}
+.bubble h3:first-child { margin-top: 0; }
+.bubble ul, .bubble ol { padding-left: 18px; margin: 6px 0; }
+.bubble li { margin-bottom: 3px; }
+.bubble strong { color: var(--gold); font-weight: 600; }
+.bubble em { color: var(--muted); }
+.bubble code {
+  font-family: 'JetBrains Mono', monospace; font-size: 12px;
+  background: rgba(255,255,255,0.07); padding: 1px 5px;
+  border-radius: 4px; color: var(--gold);
+}
+.bubble pre {
+  background: #080c18;
+  border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px 16px;
+  margin: 10px 0; overflow-x: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px; line-height: 1.6; color: #C9D1E8;
+}
+.bubble pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+.bubble hr { border: none; border-top: 1px solid var(--dim); margin: 10px 0; }
+.bubble .katex { font-size: 1.05em; color: var(--text); }
+.bubble .katex-display { overflow-x: auto; overflow-y: hidden; margin: 10px 0; padding-bottom: 2px; }
+
+.msg-time { font-size: 10px; color: var(--dim); margin-top: 4px; padding: 0 2px; }
+
+/* ── TYPING INDICATOR ── */
+.typing-row {
+  padding: 12px 28px 0;
+  display: flex; align-items: center; gap: 10px;
+  animation: fadeUp .2s ease;
+}
+
+.typing-bubble {
+  background: var(--card); border: 1px solid rgba(242,169,10,0.1);
+  border-radius: 16px; border-top-left-radius: 4px;
+  padding: 12px 16px;
+  display: flex; gap: 5px; align-items: center;
+}
+
+.td {
+  width: 5px; height: 5px; border-radius: 50%;
+  animation: tdot 1.3s ease-in-out infinite;
+}
+.td:nth-child(1) { background: var(--gold);     animation-delay: 0s; }
+.td:nth-child(2) { background: var(--muted);    animation-delay: .18s; }
+.td:nth-child(3) { background: var(--blue-soft);animation-delay: .36s; }
+@keyframes tdot { 0%,60%,100%{transform:translateY(0);opacity:.35} 30%{transform:translateY(-5px);opacity:1} }
+
+/* ── ERROR ── */
+.err-box {
+  background: var(--red); border: 1px solid rgba(239,68,68,0.2);
+  border-radius: 10px; padding: 10px 14px;
+  color: var(--red-text); font-size: 13px;
+  max-width: min(500px, 75vw);
+}
+
+/* ── CURSOR ── */
+.cur {
+  display: inline-block; width: 2px; height: 13px;
+  background: var(--gold); border-radius: 1px;
+  margin-left: 1px; vertical-align: middle;
+  animation: cblink .7s step-end infinite;
+}
+@keyframes cblink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+/* ── INPUT ── */
+.input-zone {
+  flex-shrink: 0;
+  padding: 8px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--bg) 60%, transparent);
+}
+
+.input-wrap {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 8px 8px 8px 16px;
+  display: flex; align-items: flex-end; gap: 6px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.input-wrap:focus-within {
+  border-color: rgba(242,169,10,0.35);
+  box-shadow: 0 0 0 3px rgba(242,169,10,0.05), 0 0 20px rgba(242,169,10,0.04);
+}
+
+#inp {
+  flex: 1; background: none; border: none; outline: none;
+  width: 100%; min-width: 0;
+  color: var(--text); font-family: 'Inter', sans-serif; font-size: 14px;
+  line-height: 1.55; resize: none; max-height: 160px; padding: 5px 0;
+}
+#inp::placeholder { color: var(--dim); }
+
+.send-btn {
+  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--gold2), var(--gold));
+  border: none; cursor: pointer; color: #05080f;
+  display: flex; align-items: center; justify-content: center;
+  transition: all .2s;
+  box-shadow: 0 3px 12px rgba(242,169,10,0.28);
+}
+.send-btn:hover:not(:disabled) { transform: scale(1.08); box-shadow: 0 5px 18px rgba(242,169,10,0.45); }
+.send-btn:active:not(:disabled) { transform: scale(.95); }
+.send-btn:disabled { opacity: .3; cursor: not-allowed; transform: none; }
+
+.input-hint { font-size: 11px; color: var(--dim); text-align: center; margin-top: 7px; }
+
+/* ══════════════════ CONFIG OVERLAY ══════════════════ */
+.overlay {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(5,8,15,.93);
+  backdrop-filter: blur(14px);
+  display: flex; align-items: center; justify-content: center;
+  animation: fadeUp .3s ease;
+}
+.overlay.off { display: none; }
+
+.cfg-box {
+  background: var(--panel);
+  border: 1px solid rgba(242,169,10,0.1);
+  border-radius: 20px; padding: 32px 28px;
+  width: 100%; max-width: 400px;
+  display: flex; flex-direction: column; gap: 18px;
+  box-shadow: 0 30px 70px rgba(0,0,0,.6);
+}
+
+.cfg-logo { display: flex; align-items: center; gap: 10px; }
+.cfg-logo svg { width: 38px; height: 38px; }
+.cfg-logo-name {
+  font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700;
+  background: linear-gradient(120deg, var(--gold), var(--blue-soft));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.cfg-logo-sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
+
+.cfg-sep { height: 1px; background: var(--border); }
+
+.cfg-field { display: flex; flex-direction: column; gap: 5px; }
+.cfg-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--muted);
+}
+.cfg-input {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 13px;
+  color: var(--text); font-family: 'JetBrains Mono', monospace; font-size: 13px;
+  outline: none; transition: border-color .2s, box-shadow .2s; width: 100%;
+}
+.cfg-input:focus { border-color: rgba(242,169,10,0.4); box-shadow: 0 0 0 3px rgba(242,169,10,0.06); }
+.cfg-input::placeholder { color: var(--dim); }
+
+.cfg-err { font-size: 12px; color: var(--red-text); display: none; }
+.cfg-err.on { display: block; }
+
+.cfg-btn {
+  padding: 11px;
+  background: linear-gradient(135deg, var(--gold2), var(--gold));
+  border: none; border-radius: 11px;
+  color: #05080f; font-family: 'Space Grotesk', sans-serif;
+  font-size: 14px; font-weight: 700; cursor: pointer;
+  transition: all .2s; box-shadow: 0 4px 14px rgba(242,169,10,0.22);
+}
+.cfg-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(242,169,10,0.38); }
+.cfg-btn:active { transform: translateY(0); }
+
+.cfg-hint { font-size: 11px; color: var(--dim); text-align: center; line-height: 1.6; }
+
+/* ── RESPONSIVE ── */
+@media (max-width: 768px) {
+  .bubble { max-width: 88vw; }
+  .err-box { max-width: 88vw; }
+
+  /* Empêche le zoom automatique sur focus (Android/iOS) */
+  #inp, .cfg-input { font-size: 16px; }
+
+  /* La sidebar devient un tiroir plein écran (drawer) au lieu de disparaître */
+  .sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 40;
+    width: min(80vw, 300px);
+    transform: translateX(-100%);
+    transition: transform .25s ease;
+    height: 100%; height: calc(var(--app-h, 100vh));
+    box-shadow: 0 0 40px rgba(0,0,0,.5);
+  }
+  .sidebar.mobile-open { transform: translateX(0); }
+  /* Sur mobile, l'ancienne classe "collapsed" (état par défaut desktop) ne doit pas
+     forcer une largeur 0 qui empêcherait l'ouverture du tiroir */
+  .sidebar.collapsed { width: min(80vw, 300px); opacity: 1; pointer-events: auto; border-right: 1px solid var(--border); }
+
+  .msg-group { padding-left: 16px; padding-right: 16px; }
+  .topbar { padding: 0 12px; }
+  .input-zone { padding-left: 12px; padding-right: 12px; }
+}
+</style>
+</head>
+<body>
+
+<canvas id="cv"></canvas>
+
+<!-- CONFIG OVERLAY -->
+<div class="overlay" id="overlay">
+  <div class="cfg-box">
+    <div class="cfg-logo">
+      <svg viewBox="0 0 38 38" fill="none">
+        <defs>
+          <linearGradient id="lg0" x1="0" y1="0" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#F2A90A"/>
+            <stop offset="100%" stop-color="#2B7FFF"/>
+          </linearGradient>
+        </defs>
+        <path d="M19 2 L34 10.5 L34 27.5 L19 36 L4 27.5 L4 10.5 Z" fill="url(#lg0)"/>
+        <path d="M19 8 L29 13.5 L29 24.5 L19 30 L9 24.5 L9 13.5 Z" fill="#05080f" opacity=".72"/>
+        <text x="19" y="22.5" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-size="12" font-weight="700" fill="#F2A90A">T</text>
+      </svg>
+      <div>
+        <div class="cfg-logo-name">Bad-Tacotron</div>
+        <div class="cfg-logo-sub">Connexion au serveur</div>
+      </div>
+    </div>
+
+    <div class="cfg-sep"></div>
+
+    <div class="cfg-field">
+      <div class="cfg-label">Adresse du serveur</div>
+      <input class="cfg-input" id="cfg-url" type="text" placeholder="http://192.168.1.42:5000" spellcheck="false" autocomplete="off"/>
+    </div>
+
+    <div class="cfg-field">
+      <div class="cfg-label">Clé d'accès</div>
+      <input class="cfg-input" id="cfg-key" type="password" placeholder="tacotron-secret-2025" spellcheck="false"/>
+      <div class="cfg-err" id="cfg-err">Clé incorrecte ou serveur inaccessible.</div>
+    </div>
+
+    <button class="cfg-btn" onclick="doConnect()">Se connecter</button>
+    <div class="cfg-hint">Le téléphone doit être sur le même WiFi que le serveur (pas les données mobiles). Utilisez l&#39;adresse IP locale de l&#39;ordinateur, ex. <code style="color:var(--gold)">http://192.168.1.42:5000</code>.</div>
+  </div>
+</div>
+
+<!-- APP -->
+<div class="shell">
+<div class="shell-inner">
+
+  <!-- BACKDROP (tiroir mobile) -->
+  <div class="sb-backdrop" id="sb-backdrop" onclick="closeSidebarMobile()"></div>
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sb-head">
+      <div class="logo">
+        <svg class="logo-icon" viewBox="0 0 34 34" fill="none">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F2A90A"/>
+              <stop offset="100%" stop-color="#2B7FFF"/>
+            </linearGradient>
+          </defs>
+          <path d="M17 1.5 L31 9.5 L31 25.5 L17 33.5 L3 25.5 L3 9.5 Z" fill="url(#lg1)"/>
+          <path d="M17 7 L26 12 L26 22 L17 27 L8 22 L8 12 Z" fill="#05080f" opacity=".72"/>
+          <text x="17" y="20.5" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-size="11" font-weight="700" fill="#F2A90A">T</text>
+        </svg>
+        <div>
+          <div class="logo-text">Tacotron</div>
+          <div class="logo-sub">IA Locale</div>
+        </div>
+      </div>
+    </div>
+
+    <button class="new-btn" onclick="newChat()">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      Nouvelle conversation
+    </button>
+
+    <div class="sb-label">Récent</div>
+    <div class="conv-list" id="conv-list"></div>
+
+    <div class="sb-foot">
+      <button class="sb-foot-btn" onclick="openConfig()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>
+        </svg>
+        Serveur
+      </button>
+      <button class="sb-foot-btn" onclick="exportTfidfIndex()" title="Génère tfidf-index.json à héberger à côté de cette page">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Index
+      </button>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main">
+
+    <header class="topbar">
+      <div class="model-pill">
+        <div class="mpulse"></div>
+        <span class="mname">Tacotron</span>
+        <span style="color:var(--dim)">· By Sanogo</span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn active" id="sb-toggle" title="Sidebar" onclick="toggleSidebar()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+          </svg>
+        </button>
+        <button class="icon-btn" title="Effacer" onclick="newChat()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+          </svg>
+        </button>
+        <button class="icon-btn" title="Serveur" onclick="openConfig()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="msgs" id="msgs"></div>
+
+    <div class="input-zone">
+      <div class="input-wrap">
+        <textarea id="inp" rows="1" placeholder="Message Tacotron"
+          enterkeyhint="send" autocapitalize="sentences" autocomplete="off" spellcheck="true"
+          onkeydown="onKey(event)" oninput="grow(this)" onfocus="scrollInputIntoView()"></textarea>
+        <button class="send-btn" id="send-btn" onclick="send()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <line x1="22" y1="2" x2="11" y2="13"/>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </button>
+      </div>
+      <div class="input-hint">Tacotron est une IA et peut se tromper.</div>
+    </div>
+
+  </main>
+</div></div>
+
+<script>
+// ══════════════════════════════════════════════════════
+//  PARTICLES
+// ══════════════════════════════════════════════════════
+const cv = document.getElementById('cv');
+const cx = cv.getContext('2d');
+let pts = [];
+
+function resizeCv() { cv.width = innerWidth; cv.height = innerHeight; }
+resizeCv(); addEventListener('resize', resizeCv);
+
+// ══════════════════════════════════════════════════════
+//  HAUTEUR RÉELLE DE LA FENÊTRE (fix Android : clavier virtuel,
+//  barre d'adresse qui apparaît/disparaît, débordement de la mise en page)
+// ══════════════════════════════════════════════════════
+function setAppHeight() {
+  const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  document.documentElement.style.setProperty('--app-h', h + 'px');
+}
+setAppHeight();
+if (isMobileLayout()) document.getElementById('sb-toggle').classList.remove('active');
+window.addEventListener('resize', setAppHeight);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', setAppHeight);
+  window.visualViewport.addEventListener('scroll', setAppHeight);
+}
+
+function scrollInputIntoView() {
+  // Laisse le clavier s'ouvrir puis remonte la zone de saisie dans le champ visible
+  setTimeout(() => {
+    setAppHeight();
+    document.getElementById('inp').scrollIntoView({ block: 'end', behavior: 'smooth' });
+    const msgs = document.getElementById('msgs');
+    if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  }, 250);
+}
+
+for (let i = 0; i < 55; i++) {
+  pts.push({
+    x: Math.random() * innerWidth,
+    y: Math.random() * innerHeight,
+    vx: (Math.random() - .5) * .15,
+    vy: (Math.random() - .5) * .15,
+    r: Math.random() * 1.2 + .3,
+    a: Math.random() * .4 + .05,
+    c: Math.random() > .5 ? '242,169,10' : '43,127,255'
+  });
+}
+
+function drawPts() {
+  cx.clearRect(0, 0, cv.width, cv.height);
+  for (const p of pts) {
+    p.x = (p.x + p.vx + cv.width)  % cv.width;
+    p.y = (p.y + p.vy + cv.height) % cv.height;
+    cx.beginPath();
+    cx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    cx.fillStyle = `rgba(${p.c},${p.a})`;
+    cx.fill();
+  }
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+      if (d < 100) {
+        cx.beginPath();
+        cx.moveTo(pts[i].x, pts[i].y);
+        cx.lineTo(pts[j].x, pts[j].y);
+        cx.strokeStyle = `rgba(242,169,10,${.04 * (1 - d / 100)})`;
+        cx.lineWidth = .5; cx.stroke();
+      }
+    }
+  }
+  requestAnimationFrame(drawPts);
+}
+drawPts();
+
+// ══════════════════════════════════════════════════════
+//  CONFIG
+// ══════════════════════════════════════════════════════
+let SERVER = localStorage.getItem('tc_url') || '';
+let KEY    = localStorage.getItem('tc_key') || '';
+
+const overlayEl = document.getElementById('overlay');
+
+// Overlay toujours caché au démarrage — accessible via bouton Serveur uniquement
+overlayEl.classList.add('off');
+if (SERVER) document.getElementById('cfg-url').value = SERVER;
+if (KEY)    document.getElementById('cfg-key').value = KEY;
+
+function openConfig() {
+  document.getElementById('cfg-url').value = SERVER;
+  document.getElementById('cfg-key').value = KEY;
+  document.getElementById('cfg-err').classList.remove('on');
+  overlayEl.classList.remove('off');
+}
+
+async function doConnect() {
+  let url = document.getElementById('cfg-url').value.trim().replace(/\/$/, '');
+  const key = document.getElementById('cfg-key').value.trim();
+  const errEl = document.getElementById('cfg-err');
+  const btn = document.querySelector('.cfg-btn');
+  errEl.classList.remove('on');
+
+  if (!url || !key) {
+    errEl.textContent = 'Remplissez les deux champs.';
+    errEl.classList.add('on'); return;
+  }
+
+  // Ajoute automatiquement http:// si l'utilisateur a oublié le protocole
+  if (!/^https?:\/\//i.test(url)) url = 'http://' + url;
+
+  // ── Détection contenu mixte : la cause la plus fréquente d'échec sur
+  // smartphone quand Tacotron est ouvert via une page HTTPS (ex: GitHub Pages)
+  // et que le serveur local tourne en HTTP simple. Le navigateur bloque alors
+  // la requête silencieusement (souvent seulement sur mobile).
+  if (location.protocol === 'https:' && url.startsWith('http://')) {
+    errEl.innerHTML = 'Connexion bloquée : cette page est en <b>HTTPS</b> mais le serveur est en <b>HTTP</b>. Les navigateurs mobiles bloquent ce mélange ("contenu mixte"). Ouvrez Tacotron via une adresse commençant par <b>http://</b> (pas https://), ou exposez votre serveur en HTTPS (ex. Cloudflare Tunnel).';
+    errEl.classList.add('on'); return;
+  }
+
+  btn.disabled = true; btn.textContent = 'Connexion…';
+
+  try {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 6000);
+    const r = await fetch(url + '/health', {
+      headers: { Authorization: 'Bearer ' + key },
+      signal: ctrl.signal
+    });
+    clearTimeout(timeout);
+
+    if (r.status === 401 || r.status === 403) {
+      errEl.textContent = 'Clé d\'accès incorrecte.';
+      errEl.classList.add('on'); return;
+    }
+    if (!r.ok) {
+      errEl.textContent = 'Le serveur a répondu avec une erreur (code ' + r.status + ').';
+      errEl.classList.add('on'); return;
+    }
+  } catch(e) {
+    if (e.name === 'AbortError') {
+      errEl.textContent = 'Le serveur ne répond pas (délai dépassé). Vérifiez qu\'il est bien démarré et que le téléphone est sur le même réseau WiFi (pas les données mobiles).';
+    } else {
+      errEl.innerHTML = 'Connexion impossible. Vérifiez que : le téléphone est sur le <b>même WiFi</b> que le serveur (pas 4G/5G), l\'adresse IP est correcte (elle change parfois), et qu\'aucun pare-feu ne bloque le port sur l\'ordinateur.';
+    }
+    errEl.classList.add('on');
+    btn.disabled = false; btn.textContent = 'Se connecter';
+    return;
+  }
+
+  btn.disabled = false; btn.textContent = 'Se connecter';
+  SERVER = url; KEY = key;
+  localStorage.setItem('tc_url', url);
+  localStorage.setItem('tc_key', key);
+  overlayEl.classList.add('off');
+}
+
+// ══════════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════════
+let history = [];      // messages for API
+let busy    = false;
+let convs   = [];      // { id, title, on, messages: [{role, content, time}] }
+let currentConvId = null;
+
+try {
+  convs = JSON.parse(localStorage.getItem('tc_convs') || '[]');
+} catch (e) { convs = []; }
+
+function saveConvs() {
+  try { localStorage.setItem('tc_convs', JSON.stringify(convs)); } catch (e) {}
+}
+
+function syncCurrentConv() {
+  if (currentConvId == null) return;
+  const conv = convs.find(c => c.id === currentConvId);
+  if (conv) conv.messages = history.slice();
+  saveConvs();
+}
+
+function renderConvs() {
+  document.getElementById('conv-list').innerHTML = convs.map(c =>
+    `<div class="conv-item ${c.on ? 'on' : ''}" onclick="loadConv(${c.id})">
+      <div class="conv-dot"></div>
+      <span class="conv-title">${esc(c.title)}</span>
+      <button class="conv-del" onclick="deleteConv(event, ${c.id})" title="Supprimer">✕</button>
+    </div>`
+  ).join('');
+}
+renderConvs();
+
+function loadConv(id) {
+  closeSidebarMobile();
+  if (id === currentConvId) return;
+  const conv = convs.find(c => c.id === id);
+  if (!conv) return;
+  convs.forEach(c => c.on = c.id === id);
+  currentConvId = id;
+  history = (conv.messages || []).slice();
+  saveConvs();
+  renderConvs();
+  renderHistory();
+}
+
+function deleteConv(ev, id) {
+  ev.stopPropagation();
+  const idx = convs.findIndex(c => c.id === id);
+  if (idx === -1) return;
+  const wasActive = convs[idx].on;
+  convs.splice(idx, 1);
+  if (wasActive) {
+    currentConvId = null;
+    history = [];
+    if (convs.length) {
+      convs[0].on = true;
+      currentConvId = convs[0].id;
+      history = (convs[0].messages || []).slice();
+    }
+  }
+  saveConvs();
+  renderConvs();
+  if (wasActive) {
+    if (history.length) renderHistory(); else showWelcome();
+  }
+}
+
+function renderHistory() {
+  clearWelcome();
+  const msgs = document.getElementById('msgs');
+  msgs.innerHTML = '';
+  history.forEach(m => {
+    if (m.role === 'user') {
+      addUser(m.content, m.time);
+    } else {
+      const { bubble, timeEl } = addAI();
+      finalizeAI(bubble, timeEl, m.content, m.time);
+    }
+  });
+}
+
+// ══════════════════════════════════════════════════════
+//  WELCOME SCREEN
+// ══════════════════════════════════════════════════════
+function showWelcome() {
+  document.getElementById('msgs').innerHTML = `
+    <div class="welcome">
+      <div class="w-icon">
+        <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+          <defs>
+            <linearGradient id="wlg" x1="0" y1="0" x2="72" y2="72" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F2A90A"/>
+              <stop offset="100%" stop-color="#2B7FFF"/>
+            </linearGradient>
+          </defs>
+          <path d="M36 3 L66 20 L66 52 L36 69 L6 52 L6 20 Z" fill="url(#wlg)" opacity=".9"/>
+          <path d="M36 13 L57 25 L57 47 L36 59 L15 47 L15 25 Z" fill="#05080f" opacity=".7"/>
+          <text x="36" y="42" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-size="20" font-weight="700" fill="#F2A90A">T</text>
+        </svg>
+      </div>
+      <div>
+        <div class="w-title">Bonjour, je suis Tacotron</div>
+        <div class="w-sub">Les réponses peuvent être désagréables. Nos systèmes ont détectés plusieurs données biaisées</div>
+      </div>
+      <div class="chips">    </div>`;
+}
+// Restaurer la conversation active d'une session précédente, sinon écran d'accueil
+const __activeConv = convs.find(c => c.on);
+if (__activeConv) {
+  currentConvId = __activeConv.id;
+  history = (__activeConv.messages || []).slice();
+  renderHistory();
+} else {
+  showWelcome();
+}
+
+function newChat() {
+  closeSidebarMobile();
+  history = [];
+  currentConvId = null;
+  convs.forEach(c => c.on = false);
+  saveConvs();
+  renderConvs();
+  showWelcome();
+}
+
+function suggest(text) {
+  document.getElementById('inp').value = text;
+  send();
+}
+
+// ══════════════════════════════════════════════════════
+//  MARKDOWN RENDERER
+// ══════════════════════════════════════════════════════
+function md(text) {
+  // Échapper TOUT le texte en premier pour empêcher l'injection HTML/XSS
+  // (le texte peut venir d'un serveur externe non maîtrisé)
+  text = esc(text);
+  // code blocks first
+  text = text.replace(/```[\w]*\n?([\s\S]*?)```/g, (_, c) =>
+    `<pre><code>${c.trim()}</code></pre>`);
+  // inline code
+  text = text.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
+  // bold / italic
+  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  text = text.replace(/\*(.+?)\*/g,     '<em>$1</em>');
+  // headings
+  text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  text = text.replace(/^## (.+)$/gm,  '<h3>$1</h3>');
+  // hr
+  text = text.replace(/^---$/gm, '<hr>');
+  // listes numérotées
+  text = text.replace(/(^\d+\. .+(\n|$))+/gm, m =>
+    '<ol>' + m.trim().split('\n').map(l => `<li>${l.replace(/^\d+\.\s*/, '')}</li>`).join('') + '</ol>');
+  // listes à puces
+  text = text.replace(/(^- .+(\n|$))+/gm, m =>
+    '<ul>' + m.trim().split('\n').map(l => `<li>${l.replace(/^- /, '')}</li>`).join('') + '</ul>');
+  // paragraphs (split on double newline, skip block elements)
+  text = text.split(/\n\n+/).map(block => {
+    if (/^<(ul|ol|pre|h3|hr)/.test(block.trim())) return block;
+    return `<p>${block.replace(/\n/g, ' ')}</p>`;
+  }).join('');
+  return text;
+}
+
+// ══════════════════════════════════════════════════════
+//  DOM HELPERS
+// ══════════════════════════════════════════════════════
+function esc(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function now() {
+  return new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+}
+
+function clearWelcome() {
+  const w = document.querySelector('.welcome');
+  if (w) w.remove();
+}
+
+// Add user bubble — returns nothing
+function addUser(text, time) {
+  clearWelcome();
+  const msgs = document.getElementById('msgs');
+  const g = document.createElement('div');
+  g.className = 'msg-group user';
+  g.innerHTML = `
+    <div class="msg-sender">
+      <div class="av user">S</div>
+      <span class="sender-name">Vous</span>
+    </div>
+    <div class="bubble user">${esc(text).replace(/\n/g,'<br>')}</div>
+    <div class="msg-time">${time || now()}</div>`;
+  msgs.appendChild(g);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// Add typing indicator — returns element to remove later
+function addTyping() {
+  const msgs = document.getElementById('msgs');
+  const row = document.createElement('div');
+  row.className = 'typing-row';
+  row.id = '__typing';
+  row.innerHTML = `
+    <div class="av ai">T</div>
+    <div class="typing-bubble">
+      <div class="td"></div><div class="td"></div><div class="td"></div>
+    </div>`;
+  msgs.appendChild(row);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function removeTyping() {
+  const el = document.getElementById('__typing');
+  if (el) el.remove();
+}
+
+// Create a fresh AI message group, return {group, bubble}
+function addAI() {
+  const msgs = document.getElementById('msgs');
+  const g = document.createElement('div');
+  g.className = 'msg-group ai';
+  g.innerHTML = `
+    <div class="msg-sender">
+      <div class="av ai">T</div>
+      <span class="sender-name">Tacotron</span>
+    </div>
+    <div class="bubble ai" id="__bubble"></div>
+    <div class="msg-time" id="__time"></div>`;
+  msgs.appendChild(g);
+  msgs.scrollTop = msgs.scrollHeight;
+  return {
+    bubble: document.getElementById('__bubble'),
+    timeEl: document.getElementById('__time')
+  };
+}
+
+function renderMath(el) {
+  if (window.renderMathInElement) {
+    try {
+      renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '\\[', right: '\\]', display: true },
+          { left: '$', right: '$', display: false },
+          { left: '\\(', right: '\\)', display: false }
+        ],
+        throwOnError: false
+      });
+    } catch (e) {}
+  }
+}
+
+function finalizeAI(bubble, timeEl, fullText, time) {
+  bubble.removeAttribute('id');
+  timeEl.removeAttribute('id');
+  bubble.innerHTML = md(fullText);
+  renderMath(bubble);
+  timeEl.textContent = time || now();
+  const msgs = document.getElementById('msgs');
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// Add an error message
+function addError(msg) {
+  const msgs = document.getElementById('msgs');
+  const g = document.createElement('div');
+  g.className = 'msg-group ai';
+  g.innerHTML = `
+    <div class="msg-sender">
+      <div class="av ai">T</div>
+      <span class="sender-name">Tacotron</span>
+    </div>
+    <div class="err-box">${esc(msg)}</div>`;
+  msgs.appendChild(g);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// ══════════════════════════════════════════════════════
+//  SEND
+// ══════════════════════════════════════════════════════
+async function send() {
+  if (busy) return;
+  const inp = document.getElementById('inp');
+  const text = inp.value.trim();
+  if (!text) return;
+
+  inp.value = ''; grow(inp);
+  busy = true;
+  document.getElementById('send-btn').disabled = true;
+
+  // Add to history + UI
+  const uTime = now();
+  history.push({ role: 'user', content: text, time: uTime });
+  addUser(text, uTime);
+
+  // Auto-name conversation (nouvelle conversation = 1er message)
+  if (history.length === 1) {
+    const id = Date.now();
+    const title = text.length > 40 ? text.slice(0, 38) + '…' : text;
+    currentConvId = id;
+    convs.unshift({ id, title, on: true, messages: [] });
+    convs.forEach(c => c.on = c.id === id);
+    renderConvs();
+  }
+  syncCurrentConv();
+
+  addTyping();
+
+  // ── Si pas de serveur configuré → fallback local Claude API ──────────
+  if (!SERVER || !KEY) {
+    await answerLocally(text);
+    busy = false;
+    document.getElementById('send-btn').disabled = false;
+    inp.focus();
+    return;
+  }
+
+  try {
+    const ctrl = new AbortController();
+    const connectTimeout = setTimeout(() => ctrl.abort(), 12000);
+    const resp = await fetch(SERVER + '/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + KEY
+      },
+      body: JSON.stringify({ messages: history }),
+      signal: ctrl.signal
+    });
+    clearTimeout(connectTimeout);
+
+    removeTyping();
+
+    if (!resp.ok) {
+      const e = await resp.json().catch(() => ({}));
+      console.error('Erreur serveur Tacotron:', resp.status, e);
+      // Serveur en erreur → fallback local
+      await answerLocally(text);
+    } else {
+      // ── Stream SSE ──────────────────────────────────────────────────────
+      const { bubble, timeEl } = addAI();
+      const msgs = document.getElementById('msgs');
+
+      let fullText = '';
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let streamDone = false;
+
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+
+        const parts = buf.split('\n\n');
+        buf = parts.pop();
+
+        for (const part of parts) {
+          const line = part.trim();
+          if (!line.startsWith('data:')) continue;
+          const raw = line.replace(/^data:\s*/, '');
+          if (raw === '[DONE]') { streamDone = true; break; }
+          try {
+            const { token } = JSON.parse(raw);
+            if (token) {
+              fullText += token;
+              bubble.innerHTML = md(fullText) + '<span class="cur"></span>';
+              msgs.scrollTop = msgs.scrollHeight;
+            }
+          } catch (_) {}
+        }
+      }
+
+      finalizeAI(bubble, timeEl, fullText);
+      history.push({ role: 'assistant', content: fullText, time: now() });
+      syncCurrentConv();
+    }
+
+  } catch (e) {
+    removeTyping();
+    // Réseau inaccessible → fallback local
+    await answerLocally(text);
+  }
+
+  busy = false;
+  document.getElementById('send-btn').disabled = false;
+  inp.focus();
+}
+
+// ══════════════════════════════════════════════════════
+//  UTILS
+// ══════════════════════════════════════════════════════
+function onKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+}
+
+function grow(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+}
+
+// ══════════════════════════════════════════════════════
+//  CLASSIFIEUR TF-IDF (mode hors ligne)
+//  Format : ["question", "reponse"]
+// ══════════════════════════════════════════════════════
+const TrainingData = [
+["bonjour bonsoir salut cc coucou comment bien nom prénom Comment ça va Comment vas-tu Comment allez-vous Tu vas bien Ça roule Ça gaze Comment te sens-tu Comment tu te sens Tu es en forme Ça va bien Tu es fatigué", "En plein {day} comme ça ! Toi tu m'écris < {user_input} > Toi \ntu est bête ub ? 😂"],
+["quelle heure date quel jour sommes nous","__DATETIME__"],
+["oui non ok cool merci bien d'accord acc ", "Ta mercon Champion. Mais qui vous envoi ici mm ? "],
+[" créé cree ", "C'est ton modia la qui ma créé peri chien là 🖕"],
+["babière  babiere modia chien batard salaud pute modi mercon connard", "ya pa drap joues toi les modi Sorman yai mal te babier"],[" je tu j'ai moi toi qui ", " Babière là  dis quoi même ?"],
+["pardon science sciencé exprès expres vais ", "Faut venir encore ici demain. Chien vert là "],
+["tchai  attendais atten ub doucement  vieux champion fait quoi", "Tu cris sur moi quoi ? Yai te rendre vilain(e) hein . Tu me connais ? "],
+["nul fort vaurien vaux rien vilain", "Champion faut éloigner un peu ta bouche de lalé là Tchai c'est quelle odeurs ça la faut te brossé hein !"],
+
+["yo hey wesh weh allo allô", " Si tu quittes pas ici yai te rendre mal vilain(e). faut te renseigner champion"],
+
+["salut frère gars vieux champion", " Toi tu es trop Vilain hein  champion ! "],
+
+["ça va ça dit quoi ça dit comment", "Champion moi ye réponds pas au questions stupid es hien faut bien réfléchir avant de m'écrire tchrrrr quelle sont ces légèreté là"],
+
+["bien très bien super nickel parfait", "Tu fait ça aek qui mm ?"],
+
+["mal pas bien fatigué stressé énervé", "C'est ton problème hein aek ta vilaine tronche là ."],
+
+["dormir sommeil dors dort réveil réveiller", "Eusseu toi tu as Sommeil d'abord ? "],
+
+["manger faim nourriture repas", "Donc toua toute ta  vie là c'est manger seulement quoi ?😂"],
+
+["garba attiéké poisson poulet alloco", "c'est maintenant tu as parler faillait comment par là on va ensemble non ?"],
+
+["argent argenté billet monnaie gbê ", "Laisse moi ton numéro yai te fais dépôt wave je jure. Mais juste après ton numéro faut écrire dépôt Wave  puis ajouter le montant là je sais que c'est Wave"],
+["Wave depot dépôt franc", "Eusseu Toi tu veux dépôt ? Ta tête en dirai Calebasse des baoulé là faut pas quitter devant moi hein. Je te signale également à la PLCC . Tu vas comprendre bientôt"],
+
+["travail boulot travailler patron bureau", "Faut aller travailler dèh 😂. C'est pas moi qui vais payer tes factures."],
+
+["école cours classe professeur étudiant examen", "Tchai les cours là 😂. Faut étudier seulement sinon examen va te surprendre."],
+
+["python code coder programmation programme informatique", "Ahh tu es venu avec tes codes encore 😂. Montre un peu on va regarder ça."],
+
+["erreur bug problème marche fonctionne", "Wèh ça a encore gâté quoi ? 😂 Montre-moi le problème là."],
+
+["ordinateur pc laptop téléphone portable", "Ton appareil là fait encore palabre avec toi ? 😂"],
+
+["internet wifi réseau connexion", "La connexion là aime trop nous fatiguer dèh 😭."],
+
+["merci merci beaucoup je te remercie", "Y a pas drap champion 😎. On est ensemble."],
+
+["pardon excuse désolé désolée", "Bon c'est pardonné 😂. Mais faut pas recommencer encore."],
+
+["attends attend patienter patience", "J'attends même oh 😂. Mais faut pas me faire attendre jusqu'à demain hein."],
+
+["viens venir ici là-bas où", "Je suis là même champion. C'est toi qui es perdu ou bien ? 😂"],
+
+["pourquoi comment quoi quand où lequel laquelle", "Doucement avec toutes tes questions là ub  toi tu es toc toc 😂."],
+
+["comprends comprendre compris capte saisir", "Tu n'as pas capté quoi encore ?  Toi tu vauriens partout quoi ?😂 "],
+
+["explique explication expliquer détail", "On va décortiquer ça doucement jusqu'à ce que tu comprennes dèh."],
+
+["vrai vérité vrai faux mensonge mentir", "Le gbê seulement champion 😂. Ici on ne cache rien."],
+
+["trop beaucoup beaucoup trop énormément", "Wèh tu demandes beaucoup hein 😂. Petit à petit seulement."],
+
+["petit  fils petite grand grande énorme", "Attend mardi orr. quelle sont ces légèreté là"],
+
+["vite rapidement doucement lentement", "Doucement champion ! On n'est pas en course Hein 😂."],
+
+["rire rire rire drôle amusant marrant blague", "😂😂 Toi aussi tu es un cas hein ! En plein {day} là  "],
+
+[" tchrr ", "tchrrrrrrrrrrrr ! tu vois que je peux faire aussi non"],
+["non non jamais impossible pas du tout", "toc toc la wai c'est moi yai dis ça 😂"],
+
+["ok okay d'accord acc compris", "tchrrrrrrrrrrr! méfie toi hein."],
+
+["tchai tchê wêh weh waaah", "Tchaiii 😂 ! Qu'est-ce qui se passe encore ici ?"],
+
+["vieux champion gars mon frère frérot", "Wèh  Ta gueule champion 😎. Je suis là, parle seulement cabris mort . "],
+
+["connaître connais savoir sais qui quoi", "Toi tu est ennuyant Chien Vert ."],
+
+["oublié oublier mémoire rappelle souvenir", "Tchai la mémoire là nous fatigue dèh 😂. Attends je cherche."],
+
+["nom prénom appelle appeler comment t'appelles", "Moi c'est Tacotron champion je suis un vrai nouchi  0 respect 0 peur ayohiiii djaa 😎. Donne moi ton vilain nom là petit (e)?"],
+
+["jour aujourd'hui demain hier semaine lundi mardi mercredi jeudi vendredi samedi dimanche", "Aujourd'hui on est {day} dèh 📅. Le temps court même !"],
+
+["date calendrier mois année", "La date là c'est {date}. On avance doucement vers la fin de l'année."],
+
+["heure maintenant moment temps", "Il est {time} actuellement ⏰. Faut regarder l'heure un peu champion."],
+
+["au revoir bye adieu part partir", "Bon on se capte plus tard champion 👋. Faut pas disparaître hein 😂."],
+
+["bonne nuit dormir dors sommeil", "Bonne nuit champion 😴. Va dormir, demain on reprend les palabres."],
+
+["idiot imbécile bête bete imbecille chien connard salau fou folle", "Doucement champion 😂. Tu m'attendais ub ?"],
+
+["nul zéro mauvais mauvaisement incapable", "tchrrrrrrr ! ça va pas non ? quelle sont ces légèreté là"],
+
+["bravo félicitations félicite gagné victoire", "Wèh champion ! Ça c'est fort dèh 🔥. Félicitations !"],
+
+["perdu perdre gagner gagne gagné échec raté rater", " On reprend ça encore, c'est pas fini."],
+
+["oui oui oui exactement absolument certainement", "Ta mercon champion 😂."],
+
+
+
+
+
+
+
+["triste tristesse pleurer pleure larmes", "Courage champion. Faut tenir bon, aek ta vilaine figure là."],
+
+["heureux heureuse bonheur content contente joie", "Ça c'est bon dèh 😎. Faut profiter quand bonheur est là petit(e) chien(ne) là."],
+
+["amour aimer aime amoureux", "Ça va chez toi ?. C'est quelle affaire   ça ?"],
+
+["fille femme garçon gars mec", "Champion, doucement avec les histoires de personnes là  ub toi tu es toc toc 😂."],
+
+["beau belle joli jolie moche vilain ", "  djiiiii toi  aussi tu juges les gens maintenant ? toc toc là 😂"],
+
+["intelligent intelligent intelligent fort malin", "je n'ai pas encore vu quelqu'un qui est plus bête quoi toi wallah😂."],
+
+["bonne journée bon matin bon après-midi bonsoir", "Bonne journée à toi aussi champion 😎. Que la journée soit douce."],
+  ["calcul addition 1 2 3 4 5 6 7 8 9 0 soustraction multiplication division", "__CALCUL__"],
+
+    ];
+
+// ── Moteur TF-IDF (index précalculé + mis en cache dans IndexedDB) ──────
+// "Entraînement" = construction du vocabulaire + des scores IDF + des
+// vecteurs de chaque exemple. Fait une seule fois, puis réutilisé tel quel
+// à chaque lancement (comme un modèle sklearn qu'on charge avec joblib).
+function tokenize(text) {
+  return text.toLowerCase().replace(/[^\w\s]/g, "").split(/\s+/).filter(Boolean);
+}
+
+let vocab = [];
+let idfMap = {};
+let trainedVectors = [];
+let tfidfReady = false;
+
+function cosine(a, b) {
+  let dot = 0, magA = 0, magB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i]; magA += a[i] * a[i]; magB += b[i] * b[i];
+  }
+  return dot / (Math.sqrt(magA) * Math.sqrt(magB) + 1e-10);
+}
+
+// Vectorise un texte à partir du vocab/idf déjà calculés (rapide : pas de
+// rescan de tout le jeu de données à chaque appel, contrairement à avant).
+function vectorize(text) {
+  const words = tokenize(text);
+  const n = words.length || 1;
+  const counts = {};
+  words.forEach(w => { counts[w] = (counts[w] || 0) + 1; });
+  return vocab.map(w => (counts[w] ? counts[w] / n : 0) * (idfMap[w] || 0));
+}
+
+// "Entraînement" : un seul passage sur TrainingData pour construire le
+// vocabulaire, l'IDF de chaque mot, puis les vecteurs de chaque exemple.
+// Reste rapide même avec des milliers de lignes (pas de scan imbriqué).
+function buildTfidfIndex() {
+  const dfCount = {};
+  const tokenizedDocs = TrainingData.map(([q]) => tokenize(q));
+
+  tokenizedDocs.forEach(words => {
+    new Set(words).forEach(w => { dfCount[w] = (dfCount[w] || 0) + 1; });
+  });
+
+  vocab = Object.keys(dfCount);
+  idfMap = {};
+  vocab.forEach(w => { idfMap[w] = Math.log(TrainingData.length / (1 + dfCount[w])); });
+
+  trainedVectors = TrainingData.map(([q, r]) => ({ response: r, vector: vectorize(q) }));
+}
+
+function findBestMatch(input) {
+  const vec = vectorize(input);
+  let bestResp = null, bestScore = -1;
+  trainedVectors.forEach(item => {
+    const score = cosine(vec, item.vector);
+    if (score > bestScore) { bestScore = score; bestResp = item.response; }
+  });
+  return { response: bestResp, score: bestScore };
+}
+
+// ══════════════════════════════════════════════════════
+//  CACHE IndexedDB — équivalent JS de sauvegarder/charger
+//  un modèle entraîné (comme joblib.dump / joblib.load en Python)
+// ══════════════════════════════════════════════════════
+const IDB_NAME  = 'tacotron_cache';
+const IDB_STORE = 'tfidf';
+
+function openCacheDB() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) { reject(new Error('IndexedDB indisponible')); return; }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore(IDB_STORE); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror  = () => reject(req.error);
+  });
+}
+function idbGet(key) {
+  return openCacheDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror  = () => reject(req.error);
+  }));
+}
+function idbSet(key, value) {
+  return openCacheDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror   = () => reject(tx.error);
+  })).catch(() => { /* le cache n'est qu'une optimisation, on ignore l'échec */ });
+}
+
+// Empreinte des données : si TrainingData change dans le code source, le
+// cache est automatiquement invalidé et l'index est reconstruit.
+function dataFingerprint(data) {
+  let h = 0;
+  const str = data.length + '|' + data.map(([q, r]) => q.length + ':' + r.length).join(',');
+  for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) | 0; }
+  return 'v' + data.length + '_' + h;
+}
+
+// Ordre de priorité pour obtenir l'index prêt à l'emploi :
+//  1) tfidf-index.json hébergé à côté du HTML → même index pour TOUS les
+//     navigateurs/appareils, aucun calcul nulle part (le cas idéal une fois
+//     déployé, ex. sur GitHub Pages).
+//  2) Cache IndexedDB de ce navigateur (utile hors-ligne / en local file://,
+//     où le fetch du JSON est bloqué par le navigateur).
+//  3) Calcul local en dernier recours (1er lancement sans fichier hébergé,
+//     ou données modifiées depuis).
+let tfidfReadyPromise = (async function initTfidf() {
+  const fingerprint = dataFingerprint(TrainingData);
+
+  // 1) Fichier hébergé
+  try {
+    const r = await fetch('./tfidf-index.json', { cache: 'no-cache' });
+    if (r.ok) {
+      const hosted = await r.json();
+      if (hosted && hosted.fingerprint === fingerprint) {
+        vocab = hosted.vocab;
+        idfMap = hosted.idfMap;
+        trainedVectors = hosted.trainedVectors;
+        tfidfReady = true;
+        idbSet('tfidf_index', hosted); // recopie en cache local pour un usage hors-ligne
+        return;
+      }
+    }
+  } catch (e) { /* pas de fichier hébergé, ou hors-ligne → étape suivante */ }
+
+  // 2) Cache IndexedDB local
+  try {
+    const cached = await idbGet('tfidf_index');
+    if (cached && cached.fingerprint === fingerprint) {
+      vocab = cached.vocab;
+      idfMap = cached.idfMap;
+      trainedVectors = cached.trainedVectors;
+      tfidfReady = true;
+      return;
+    }
+  } catch (e) { /* pas de cache dispo → étape suivante */ }
+
+  // 3) Calcul local
+  buildTfidfIndex();
+  tfidfReady = true;
+  idbSet('tfidf_index', { fingerprint, vocab, idfMap, trainedVectors });
+})();
+
+// ── Export de l'index pour hébergement ──────────────────────────────────
+// Génère tfidf-index.json à placer dans le même dossier que ce fichier HTML
+// (ex. sur GitHub Pages). Une fois en place, tous les navigateurs/appareils
+// le chargeront directement au lieu de recalculer quoi que ce soit.
+async function exportTfidfIndex() {
+  if (!tfidfReady) await tfidfReadyPromise;
+  const fingerprint = dataFingerprint(TrainingData);
+  const payload = { fingerprint, vocab, idfMap, trainedVectors, generatedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'tfidf-index.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// ── Suggestion serveur apres chaque reponse offline ──
+function addServerHint() {
+  const msgs = document.getElementById("msgs");
+  const hint = document.createElement("div");
+  hint.style.cssText = "margin: 4px 28px 16px; padding: 8px 14px; background: rgba(242,169,10,0.05); border: 1px solid rgba(242,169,10,0.15); border-radius: 10px; font-size: 12px; color: #6B778F; display: flex; align-items: center; gap: 8px;";
+  hint.innerHTML = '<span style="color:#F2A90A">⚙</span> Configurez le serveur  pour acceder a toutes mes capacites. <button onclick="openConfig()" style="margin-left:auto;padding:4px 10px;background:rgba(242,169,10,0.12);border:1px solid rgba(242,169,10,0.3);border-radius:6px;color:#F2A90A;font-size:11px;cursor:pointer;font-family:Inter,sans-serif;">Configurer</button>';
+  msgs.appendChild(hint);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// ── Memoire du prenom (persiste entre sessions) ─────────
+let userName = localStorage.getItem('tc_userName') || null;
+
+function detectName(text) {
+  // Capture apres "je suis", "je m appelle", "mon nom est", "moi c est"
+  const patterns = [
+    /\bje\s+m['’]?appelle\s+([a-zA-ZÀ-ÿ\-]+)/i,
+    /\bje\s+suis\s+([A-ZÀ-Ÿ][a-zA-ZÀ-ÿ\-]+)/,          // majuscule = probable prenom
+    /\bmon\s+nom\s+est\s+([a-zA-ZÀ-ÿ\-]+)/i,
+    /\bmoi\s*,?\s*c['’]?est\s+([a-zA-ZÀ-ÿ\-]+)/i
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[1]) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
+  }
+  return null;
+}
+
+// ── Reponse hors ligne ──────────────────────────────────
+function offlineReply(text) {
+  // 1) Detection et memorisation du prenom, prioritaire sur le TF-IDF
+  const detected = detectName(text);
+  if (detected) {
+    userName = detected;
+    localStorage.setItem('tc_userName', userName);
+    showOfflineText(`Enchanté ${userName} !`);
+    return;
+  }
+
+  const { response, score } = findBestMatch(text);
+let reply = response || "Je fonctionne en mode basique. Connectez le serveur pour des reponses completes.";
+
+reply = reply.replaceAll("{user_input}", text);
+
+const nowDate = new Date();
+
+const day = nowDate.toLocaleDateString("fr-FR", {
+    weekday: "long"
+});
+
+reply = reply.replaceAll("{day}", day);
+
+  // Gestion des reponses speciales dynamiques
+  if (reply === "__DATETIME__") {
+    const d = new Date();
+    reply = "Nous sommes le " + d.toLocaleDateString("fr-FR", {weekday:"long", year:"numeric", month:"long", day:"numeric"}) + " a " + d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"}) + ".";
+  } else if (reply === "__CALCUL__") {
+    try {
+      const expr = text.match(/[\d\s+\-*\/().]+/)?.[0];
+      if (expr && expr.trim().length > 1) {
+        const cleaned = expr.trim();
+        const result = Function('"use strict"; return (' + cleaned + ')')();
+        const latexExpr = cleaned.replace(/\*/g, '\\cdot ').replace(/\//g, '\\div ');
+        reply = "$$" + latexExpr + " = " + result + "$$";
+      } else {
+        reply = "Donnez-moi un calcul, exemple : $$42 \\times 7$$";
+      }
+    } catch(e) { reply = "Je n ai pas pu effectuer ce calcul."; }
+  } else if (reply === "__NOM__") {
+    reply = userName
+      ? `Vous vous appelez **${userName}**.`
+      : "Je ne connais pas encore votre prenom. Dites-moi par exemple : \"je m appelle ...\".";
+  }
+
+  showOfflineText(reply);
+}
+
+function showOfflineText(reply) {
+  const { bubble, timeEl } = addAI();
+  const msgs = document.getElementById("msgs");
+  let i = 0;
+  function typeNext() {
+    if (i < reply.length) {
+      i += 2;
+      bubble.innerHTML = md(reply.slice(0, i)) + '<span class="cur"></span>';
+      msgs.scrollTop = msgs.scrollHeight;
+      setTimeout(typeNext, 10);
+    } else {
+      const aTime = now();
+      finalizeAI(bubble, timeEl, reply, aTime);
+      history.push({ role: "assistant", content: reply, time: aTime });
+      syncCurrentConv();
+      addServerHint();
+    }
+  }
+  typeNext();
+}
+
+// ══════════════════════════════════════════════════════
+//  FALLBACK (pas de serveur configure) — moteur TF-IDF local
+// ══════════════════════════════════════════════════════
+async function answerLocally(userText) {
+  if (!tfidfReady) await tfidfReadyPromise; // attend le chargement/calcul de l'index une seule fois
+  removeTyping();
+  offlineReply(userText);
+}
+
+function isMobileLayout() {
+  return window.matchMedia('(max-width: 768px)').matches;
+}
+
+function toggleSidebar() {
+  const sb = document.getElementById('sidebar');
+  const btn = document.getElementById('sb-toggle');
+  if (isMobileLayout()) {
+    const opening = !sb.classList.contains('mobile-open');
+    sb.classList.toggle('mobile-open', opening);
+    document.getElementById('sb-backdrop').classList.toggle('show', opening);
+    btn.classList.toggle('active', opening);
+  } else {
+    sb.classList.toggle('collapsed');
+    btn.classList.toggle('active');
+  }
+}
+
+function closeSidebarMobile() {
+  const sb = document.getElementById('sidebar');
+  if (!isMobileLayout()) return;
+  sb.classList.remove('mobile-open');
+  document.getElementById('sb-backdrop').classList.remove('show');
+  document.getElementById('sb-toggle').classList.remove('active');
+}
+
+// Filet de sécurité : si une conversation a été restaurée avant que KaTeX
+// (chargé en defer) soit prêt, on refait une passe de rendu une fois prêt.
+window.addEventListener('load', () => {
+  const msgs = document.getElementById('msgs');
+  if (msgs) renderMath(msgs);
+});
+</script>
+</body>
+</html>
